@@ -50,40 +50,90 @@ function getFilterQuery() {
     return params.toString();
 }
 
+let activeAnalyticsRequest;
+const loadedAnalytics = new Map();
+
+function dateQuery() {
+    return new URLSearchParams({
+        data_da: document.getElementById("fDataDa").value,
+        data_a: document.getElementById("fDataA").value,
+    });
+}
+
+let filterRequest;
 async function initFilters() {
-    const now = new Date();
-    document.getElementById("fDataA").value = now.toISOString().split("T")[0];
-    now.setDate(1);
-    document.getElementById("fDataDa").value = now.toISOString().split("T")[0];
-
-    const res = await fetch("/api/filters");
-    const opts = await res.json();
-    const fill = (id, list) => {
-        const el = document.getElementById(id);
-        list.forEach(v => el.innerHTML += `<option value="${v}">${v}</option>`);
-    };
-    fill("fFamiglia", opts.famiglie);
-    fill("fReparto", opts.reparti);
-    fill("fPostazione", opts.postazioni);
-    fill("fFase", opts.fasi);
+    filterRequest?.abort();
+    const controller = new AbortController();
+    filterRequest = controller;
+    const status = document.getElementById("filterStatus");
+    status.textContent = tr("filters.loading", "Loading filter options…");
+    try {
+        const response = await fetch(`/api/filters?${dateQuery()}`, { signal: controller.signal });
+        if (!response.ok) throw new Error(response.status);
+        const opts = await response.json();
+        if (controller.signal.aborted) return;
+        const fill = (id, list) => {
+            const select = document.getElementById(id);
+            const selected = select.value;
+            const values = new Set(list.map(String));
+            if (selected) values.add(selected);
+            select.replaceChildren(select.options[0], ...Array.from(values, value => new Option(value, value)));
+            select.value = selected;
+        };
+        fill("fFamiglia", opts.famiglie);
+        fill("fReparto", opts.reparti);
+        fill("fPostazione", opts.postazioni);
+        fill("fFase", opts.fasi);
+        status.textContent = "";
+    } catch (error) {
+        if (!controller.signal.aborted) status.textContent = tr("filters.load_error", "Filter options are unavailable. Apply the date range to retry.");
+    }
 }
 
-async function loadAll() {
-    const q = getFilterQuery();
-    const [ov, bx, lt] = await Promise.all([
-        fetch(`/api/overview?${q}`).then(r => r.json()),
-        fetch(`/api/boxes?data_da=${document.getElementById("fDataDa").value}&data_a=${document.getElementById("fDataA").value}&famiglia=${document.getElementById("fFamiglia").value}&stato_box=${document.getElementById("fStatoBox").value}`).then(r => r.json()),
-        fetch(`/api/lead-time?data_da=${document.getElementById("fDataDa").value}&data_a=${document.getElementById("fDataA").value}&famiglia=${document.getElementById("fFamiglia").value}`).then(r => r.json())
-    ]);
+async function loadActiveAnalytics(force = false) {
+    const tab = document.querySelector("#mainTabs .nav-link.active")?.dataset.bsTarget;
+    if (tab === "#tabDeclarations") return;
 
-    LAST_OVERVIEW = ov;
-    LAST_BOXES = bx;
-    LAST_LT = lt;
+    const query = new URLSearchParams(getFilterQuery());
+    let endpoint = "overview";
+    if (tab === "#tabBoxes") {
+        endpoint = "boxes";
+        query.set("stato_box", document.getElementById("fStatoBox").value);
+    } else if (tab === "#tabLeadTime") {
+        endpoint = "lead-time";
+    }
 
-    renderOverview(ov);
-    renderBoxes(bx);
-    renderLeadTime(lt);
+    const url = `/api/${endpoint}?${query}`;
+    activeAnalyticsRequest?.abort();
+    const controller = new AbortController();
+    activeAnalyticsRequest = controller;
+    const status = document.getElementById("analyticsStatus");
+    status.textContent = "";
+    if (!force && loadedAnalytics.get(endpoint) === url) return;
+
+    status.textContent = tr("analytics.loading", "Loading dashboard data…");
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(response.status);
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        if (endpoint === "boxes") {
+            LAST_BOXES = data;
+            renderBoxes(data);
+        } else if (endpoint === "lead-time") {
+            LAST_LT = data;
+            renderLeadTime(data);
+        } else {
+            LAST_OVERVIEW = data;
+            renderOverview(data);
+        }
+        loadedAnalytics.set(endpoint, url);
+        status.textContent = "";
+    } catch (error) {
+        if (!controller.signal.aborted) status.textContent = tr("analytics.load_error", "Dashboard data is unavailable. Try applying a shorter date range.");
+    }
 }
+
 
 function renderOverview(data) {
     const k = data.kpis;
@@ -246,7 +296,49 @@ function renderLeadTime(data) {
     `).join("");
 }
 
+let declarationPages = [null];
+let nextDeclarationPage = null;
+let declarationsLoading = false;
+
+async function loadDeclarations(pages = declarationPages) {
+    if (declarationsLoading) return;
+    declarationsLoading = true;
+    const status = document.getElementById("declarationStatus");
+    const previous = document.getElementById("declarationPrevious");
+    const next = document.getElementById("declarationNext");
+    previous.disabled = next.disabled = true;
+    status.textContent = tr("declarations.loading", "Loading declarations...");
+    try {
+        const before = pages[pages.length - 1];
+        const query = before === null ? "" : "?" + new URLSearchParams({ before });
+        const response = await fetch("/api/declarations" + query);
+        if (!response.ok) throw new Error(response.status);
+        const data = await response.json();
+        const fields = ["id", "declared_at", "production_order", "department", "phase", "barcode", "good", "scrap"];
+        const rows = data.rows.map(record => {
+            const row = document.createElement("tr");
+            for (const field of fields) {
+                row.insertCell().textContent = record[field] ?? "";
+            }
+            return row;
+        });
+        document.querySelector("#tblDeclarations tbody").replaceChildren(...rows);
+        declarationPages = pages;
+        nextDeclarationPage = data.next;
+        status.textContent = rows.length
+            ? `${tr("declarations.page", "Page")} ${pages.length}`
+            : tr("declarations.empty", "No declarations found.");
+    } catch (error) {
+        status.textContent = tr("declarations.error", "Could not load production declarations.");
+    } finally {
+        declarationsLoading = false;
+        previous.disabled = declarationPages.length === 1;
+        next.disabled = nextDeclarationPage === null;
+    }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
+    loadDeclarations();
     const cfg = await fetch("/api/config/public").then(r => r.json());
     document.getElementById("dbBadge").textContent = `${cfg.server} / ${cfg.database}`;
 
@@ -259,13 +351,49 @@ document.addEventListener("DOMContentLoaded", async () => {
         await setLanguage(e.target.value);
     });
 
-    await initFilters();
-    await loadAll();
-    document.getElementById("btnApply").addEventListener("click", loadAll);
-    document.getElementById("fStatoBox").addEventListener("change", loadAll);
+    document.getElementById("declarationPrevious").addEventListener("click", () => {
+        loadDeclarations(declarationPages.slice(0, -1));
+    });
+    document.getElementById("declarationNext").addEventListener("click", () => {
+        if (nextDeclarationPage !== null) loadDeclarations([...declarationPages, nextDeclarationPage]);
+    });
+    const today = new Date();
+    const date = [
+        today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"),
+        String(today.getDate()).padStart(2, "0"),
+    ].join("-");
+    document.getElementById("fDataDa").value = date;
+    document.getElementById("fDataA").value = date;
+    let filterDates;
+    function refreshFilterOptions() {
+        const dates = dateQuery().toString();
+        if (filterDates !== dates || document.getElementById("filterStatus").textContent) {
+            filterDates = dates;
+            initFilters();
+        }
+    }
+    document.getElementById("mainTabs").addEventListener("shown.bs.tab", event => {
+        const declarationsSelected = event.target.dataset.bsTarget === "#tabDeclarations";
+        document.getElementById("analyticsFilters").hidden = declarationsSelected;
+        if (declarationsSelected) {
+            activeAnalyticsRequest?.abort();
+            return;
+        }
+        refreshFilterOptions();
+        loadActiveAnalytics();
+    });
+    document.getElementById("btnApply").addEventListener("click", () => {
+        refreshFilterOptions();
+        loadActiveAnalytics();
+    });
+    document.getElementById("fStatoBox").addEventListener("change", () => loadActiveAnalytics());
     document.getElementById("btnRefresh").addEventListener("click", async () => {
+        if (document.querySelector("#tabDeclarations.active")) {
+            await loadDeclarations([null]);
+            return;
+        }
         await fetch("/api/cache/flush", { method: "POST" });
-        await loadAll();
+        await loadActiveAnalytics(true);
     });
     document.getElementById("btnExportExcel").addEventListener("click", () => {
         window.location.href = `/api/export/excel?${getFilterQuery()}`;

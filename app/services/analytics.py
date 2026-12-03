@@ -4,10 +4,10 @@ def build_filters(data_da: str, data_a: str, turno: str = "", famiglia: str = ""
     conds = ["1=1"]
     params = []
     if data_da:
-        conds.append("DATA_SOLO >= ?")
+        conds.append("CDAV30_DATA >= CONVERT(date, ?)")
         params.append(data_da)
     if data_a:
-        conds.append("DATA_SOLO <= ?")
+        conds.append("CDAV30_DATA < DATEADD(day, 1, CONVERT(date, ?))")
         params.append(data_a)
     if turno:
         conds.append("TURNO = ?")
@@ -32,93 +32,93 @@ def build_filters(data_da: str, data_a: str, turno: str = "", famiglia: str = ""
         params.extend([f"%{barcode}%", f"%{barcode}%"])
     return " AND ".join(conds), params
 
-def get_filter_options():
+def get_filter_options(data_da: str = "", data_a: str = ""):
+    where, params = build_filters(data_da, data_a)
+    rows = query_all(f"""
+        SELECT FAMIGLIA, REPARTO, POSTAZIONE_ID, FASE
+        FROM VW_DECLARATION_PRODUCTION
+        WHERE {where}
+        GROUP BY GROUPING SETS ((FAMIGLIA), (REPARTO), (POSTAZIONE_ID), (FASE))
+        ORDER BY FAMIGLIA, REPARTO, POSTAZIONE_ID, FASE
+    """, params, cache_ttl=600)
     return {
-        "famiglie": [r["v"] for r in query_all("SELECT DISTINCT FAMIGLIA AS v FROM VW_DECLARATION_PRODUCTION WHERE FAMIGLIA IS NOT NULL ORDER BY 1", cache_ttl=600)],
-        "reparti": [r["v"] for r in query_all("SELECT DISTINCT REPARTO AS v FROM VW_DECLARATION_PRODUCTION WHERE REPARTO IS NOT NULL ORDER BY 1", cache_ttl=600)],
-        "postazioni": [r["v"] for r in query_all("SELECT DISTINCT POSTAZIONE_ID AS v FROM VW_DECLARATION_PRODUCTION WHERE POSTAZIONE_ID IS NOT NULL ORDER BY 1", cache_ttl=600)],
-        "fasi": [r["v"] for r in query_all("SELECT DISTINCT FASE AS v FROM VW_DECLARATION_PRODUCTION WHERE FASE IS NOT NULL ORDER BY 1", cache_ttl=600)],
+        name: [row[column] for row in rows if row[column] is not None]
+        for name, column in (
+            ("famiglie", "FAMIGLIA"), ("reparti", "REPARTO"),
+            ("postazioni", "POSTAZIONE_ID"), ("fasi", "FASE"),
+        )
     }
+
 
 def get_overview_data(filters: dict):
     where, params = build_filters(**filters)
-    kpis = query_all(f"""
-        SELECT
-            COUNT(DISTINCT CASE WHEN STATO_ORDINE <> 6 THEN CDAV30_NUMREG_CO99 END) AS ordini_aperti,
-            COUNT(DISTINCT CASE WHEN STATO_ORDINE = 6 THEN CDAV30_NUMREG_CO99 END) AS ordini_chiusi,
-            SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_BUONA ELSE 0 END) AS fodere_buone,
-            SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_SCARTO ELSE 0 END) AS fodere_scarto,
-            SUM(CASE WHEN TIPO_BARCODE IN (2,3,4) THEN QTA_BUONA ELSE 0 END) AS doppi_barcode_letti,
-            CASE WHEN SUM(QTA_TOTALE) > 0 THEN ROUND(SUM(QTA_BUONA) * 100.0 / SUM(QTA_TOTALE), 2) ELSE 0 END AS efficienza_pct,
-            COUNT(DISTINCT GUID_LOTTO) AS box_attivi_periodo,
-            COUNT(DISTINCT POSTAZIONE_ID) AS postazioni_attive
-        FROM VW_DECLARATION_PRODUCTION
-        WHERE {where}
-    """, params)[0]
-
-    daily = query_all(f"""
-        SELECT DATA_SOLO AS giorno,
-               SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_BUONA ELSE 0 END) AS buone,
-               SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_SCARTO ELSE 0 END) AS scarti
-        FROM VW_DECLARATION_PRODUCTION
-        WHERE {where}
-        GROUP BY DATA_SOLO ORDER BY DATA_SOLO ASC
-    """, params)
-
-    shifts = query_all(f"""
-        SELECT TURNO,
-               SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_BUONA ELSE 0 END) AS buone,
-               SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_SCARTO ELSE 0 END) AS scarti
-        FROM VW_DECLARATION_PRODUCTION
-        WHERE {where}
-        GROUP BY TURNO ORDER BY TURNO ASC
-    """, params)
-
-    postazioni = query_all(f"""
-        SELECT ISNULL(CAST(POSTAZIONE_ID AS VARCHAR(20)), 'N/D') AS postazione,
+    rows = query_all(f"""
+        SELECT GROUPING_ID(DATA_SOLO, TURNO, POSTAZIONE_ID, FASE, OPERATORE_ID) AS kind,
+               DATA_SOLO AS giorno, TURNO,
+               ISNULL(CAST(POSTAZIONE_ID AS VARCHAR(20)), 'N/D') AS postazione,
+               ISNULL(CAST(FASE AS VARCHAR(20)), 'N/D') AS fase,
+               OPERATORE_ID,
+               ISNULL(OPERATORE_NOME, CAST(OPERATORE_ID AS VARCHAR(20))) AS operatore,
                MAX(REPARTO) AS reparto,
+               COUNT(DISTINCT CASE WHEN STATO_ORDINE <> 6 THEN CDAV30_NUMREG_CO99 END) AS ordini_aperti,
+               COUNT(DISTINCT CASE WHEN STATO_ORDINE = 6 THEN CDAV30_NUMREG_CO99 END) AS ordini_chiusi,
                SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_BUONA ELSE 0 END) AS fodere_buone,
                SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_SCARTO ELSE 0 END) AS fodere_scarto,
-               COUNT(DISTINCT GUID_LOTTO) AS box_lavorati,
-               COUNT(DISTINCT OPERATORE_ID) AS operatori
-        FROM VW_DECLARATION_PRODUCTION
-        WHERE {where}
-        GROUP BY POSTAZIONE_ID ORDER BY fodere_buone DESC
-    """, params)
-
-    fasi = query_all(f"""
-        SELECT ISNULL(CAST(FASE AS VARCHAR(20)), 'N/D') AS fase,
-               SUM(QTA_BUONA) AS qta_buona,
-               SUM(QTA_SCARTO) AS qta_scarto,
+               SUM(CASE WHEN TIPO_BARCODE IN (2,3,4) THEN QTA_BUONA ELSE 0 END) AS doppi_barcode_letti,
+               CASE WHEN SUM(QTA_TOTALE) > 0 THEN ROUND(SUM(QTA_BUONA) * 100.0 / SUM(QTA_TOTALE), 2) ELSE 0 END AS efficienza_pct,
+               COUNT(DISTINCT GUID_LOTTO) AS box_attivi_periodo,
+               COUNT(DISTINCT POSTAZIONE_ID) AS postazioni_attive,
+               COUNT(DISTINCT OPERATORE_ID) AS operatori,
+               SUM(QTA_BUONA) AS qta_buona, SUM(QTA_SCARTO) AS qta_scarto,
                COUNT(*) AS transazioni
         FROM VW_DECLARATION_PRODUCTION
         WHERE {where}
-        GROUP BY FASE ORDER BY qta_buona DESC
+        GROUP BY GROUPING SETS ((), (DATA_SOLO), (TURNO), (POSTAZIONE_ID),
+                                (FASE), (OPERATORE_ID, OPERATORE_NOME))
     """, params)
 
-    operatori = query_all(f"""
-        SELECT ISNULL(OPERATORE_NOME, CAST(OPERATORE_ID AS VARCHAR(20))) AS operatore,
-               SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_BUONA ELSE 0 END) AS fodere_buone,
-               SUM(CASE WHEN TIPO_BARCODE = 1 THEN QTA_SCARTO ELSE 0 END) AS fodere_scarto,
-               COUNT(DISTINCT GUID_LOTTO) AS box_gestiti,
-               CASE WHEN SUM(QTA_TOTALE) > 0 THEN ROUND(SUM(QTA_BUONA) * 100.0 / SUM(QTA_TOTALE), 2) ELSE 0 END AS efficienza
-        FROM VW_DECLARATION_PRODUCTION
-        WHERE {where} AND OPERATORE_ID IS NOT NULL
-        GROUP BY OPERATORE_ID, OPERATORE_NOME ORDER BY fodere_buone DESC
-    """, params)
+    result = {key: [] for key in ("daily", "shifts", "postazioni", "fasi", "operatori")}
+    for row in rows:
+        good, scrap = row["fodere_buone"], row["fodere_scarto"]
+        match row["kind"]:
+            case 31:
+                result["kpis"] = {key: row[key] for key in (
+                    "ordini_aperti", "ordini_chiusi", "fodere_buone", "fodere_scarto",
+                    "doppi_barcode_letti", "efficienza_pct", "box_attivi_periodo", "postazioni_attive",
+                )}
+            case 15:
+                result["daily"].append({"giorno": row["giorno"], "buone": good, "scarti": scrap})
+            case 23:
+                result["shifts"].append({"TURNO": row["TURNO"], "buone": good, "scarti": scrap})
+            case 27:
+                station = {key: row[key] for key in ("postazione", "reparto", "fodere_buone", "fodere_scarto", "operatori")}
+                result["postazioni"].append({**station, "box_lavorati": row["box_attivi_periodo"]})
+            case 29:
+                result["fasi"].append({key: row[key] for key in ("fase", "qta_buona", "qta_scarto", "transazioni")})
+            case 30 if row["OPERATORE_ID"] is not None:
+                result["operatori"].append({
+                    "operatore": row["operatore"], "fodere_buone": good, "fodere_scarto": scrap,
+                    "box_gestiti": row["box_attivi_periodo"], "efficienza": row["efficienza_pct"],
+                })
 
-    return {
-        "kpis": kpis,
-        "daily": daily,
-        "shifts": shifts,
-        "postazioni": postazioni,
-        "fasi": fasi,
-        "operatori": operatori
-    }
+    result["daily"].sort(key=lambda row: row["giorno"] or "")
+    result["shifts"].sort(key=lambda row: row["TURNO"] or "")
+    result["postazioni"].sort(key=lambda row: row["fodere_buone"], reverse=True)
+    result["fasi"].sort(key=lambda row: row["qta_buona"], reverse=True)
+    result["operatori"].sort(key=lambda row: row["fodere_buone"], reverse=True)
+    return result
+
+
 
 def get_boxes_analysis(data_da: str, data_a: str, famiglia: str = "", stato_box: str = ""):
-    conds = ["CAST(DATA_ULTIMO_EVENTO AS DATE) >= ?", "CAST(DATA_ULTIMO_EVENTO AS DATE) <= ?"]
-    params = [data_da, data_a]
+    conds = ["1=1"]
+    params = []
+    if data_da:
+        conds.append("DATA_ULTIMO_EVENTO >= CONVERT(date, ?)")
+        params.append(data_da)
+    if data_a:
+        conds.append("DATA_ULTIMO_EVENTO < DATEADD(day, 1, CONVERT(date, ?))")
+        params.append(data_a)
     if famiglia:
         conds.append("FAMIGLIA = ?")
         params.append(famiglia)
@@ -216,12 +216,7 @@ def get_box_drilldown(guid_lotto: str):
     return items
 
 def get_lead_time_phase99(data_da: str, data_a: str, famiglia: str = ""):
-    conds = ["DATA_SOLO >= ?", "DATA_SOLO <= ?"]
-    params = [data_da, data_a]
-    if famiglia:
-        conds.append("FAMIGLIA = ?")
-        params.append(famiglia)
-    where = " AND ".join(conds)
+    where, params = build_filters(data_da, data_a, famiglia=famiglia)
 
     rows = query_all(f"""
         WITH Bounds AS (

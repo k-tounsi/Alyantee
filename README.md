@@ -44,3 +44,15 @@ de test, `SERVER-SQL.sage.local` est joignable depuis le conteneur.
 
 Le contrôle d'état vérifie HTTP. Pour vérifier aussi l'accès aux données, ouvrez
 `http://localhost:8084/api/filters` (adaptez le port publié si nécessaire).
+
+### Déploiement depuis Git sur une VM Linux
+
+Clonez le dépôt sur la VM. Transférez le fichier de configuration de
+l'application via votre canal sécurisé, puis placez-le à côté de
+`compose.yaml` sous le nom `config.json`. Vous pouvez aussi définir
+`ALYANTE_CONFIG_PATH` avec le chemin absolu vers ce fichier. Git ignore
+`config.json` et Compose le monte en lecture seule.
+
+Depuis le dossier cloné, lancez `docker compose up -d --build --wait`,
+puis ouvrez le port 8084 de la VM. Pour déployer les mises à jour suivantes,
+récupérez les changements avec `git pull` et relancez la même commande Compose.

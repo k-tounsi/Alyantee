@@ -1,9 +1,8 @@
-from datetime import date
 from pathlib import Path
 from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from app.database import CONFIG, flush_cache
+from app.database import CONFIG, flush_cache, query_all
 from app.i18n import get_locale
 from app.services.analytics import (
     get_filter_options,
@@ -36,13 +35,42 @@ def api_i18n(lang: str):
     return get_locale(lang)
 
 @app.get("/api/filters")
-def api_filters():
-    return get_filter_options()
+def api_filters(data_da: str = "", data_a: str = ""):
+    return get_filter_options(data_da, data_a)
+
+@app.get("/api/declarations")
+def api_declarations(before: int | None = Query(default=None, ge=0)):
+    boundary = "AND D.CDAV30_ID < ?" if before is not None else ""
+    params = [before] if before is not None else []
+    rows = query_all(f"""
+        SELECT TOP (101)
+            D.CDAV30_ID AS id,
+            D.CDAV30_DATA AS declared_at,
+            D.CDAV30_NUMREG_CO99 AS production_order,
+            D.CDAV30_REPARTO_PD07 AS department,
+            D.CDAV30_FASE_PD12 AS phase,
+            D.CDAV30_BARCODE AS barcode,
+            D.CDAV30_QTABUONA AS good,
+            D.CDAV30_QTASCARTO AS scrap
+        FROM dbo.CDAV30_DICHIARAZIONI D
+        WHERE EXISTS (
+            SELECT 1 FROM dbo.CDAV01_CONFIG C
+            WHERE C.CDAV01_CODICE = 1 AND C.CDAV01_DITTA_CG18 = D.CDAV30_DITTA_CG18
+        )
+        {boundary}
+        ORDER BY D.CDAV30_ID DESC
+    """, params, cache_ttl=0)
+    page = rows[:100]
+    return {
+        "rows": [{**row, "id": str(int(row["id"]))} for row in page],
+        "next": str(int(page[-1]["id"])) if len(rows) > 100 else None,
+    }
+
 
 @app.get("/api/overview")
 def api_overview(
-    data_da: str = Query(default_factory=lambda: date.today().replace(day=1).isoformat()),
-    data_a: str = Query(default_factory=lambda: date.today().isoformat()),
+    data_da: str = "",
+    data_a: str = "",
     turno: str = "",
     famiglia: str = "",
     reparto: str = "",
@@ -60,8 +88,8 @@ def api_overview(
 
 @app.get("/api/boxes")
 def api_boxes(
-    data_da: str = Query(default_factory=lambda: date.today().replace(day=1).isoformat()),
-    data_a: str = Query(default_factory=lambda: date.today().isoformat()),
+    data_da: str = "",
+    data_a: str = "",
     famiglia: str = "",
     stato_box: str = "",
 ):
@@ -73,8 +101,8 @@ def api_box_detail(guid_lotto: str):
 
 @app.get("/api/lead-time")
 def api_lead_time(
-    data_da: str = Query(default_factory=lambda: date.today().replace(day=1).isoformat()),
-    data_a: str = Query(default_factory=lambda: date.today().isoformat()),
+    data_da: str = "",
+    data_a: str = "",
     famiglia: str = "",
 ):
     return get_lead_time_phase99(data_da, data_a, famiglia)
@@ -87,8 +115,8 @@ def api_flush():
 @app.get("/api/export/excel")
 def api_export_excel(
     lang: str = "fr",
-    data_da: str = Query(default_factory=lambda: date.today().replace(day=1).isoformat()),
-    data_a: str = Query(default_factory=lambda: date.today().isoformat()),
+    data_da: str = "",
+    data_a: str = "",
     turno: str = "",
     famiglia: str = "",
     reparto: str = "",
@@ -106,7 +134,7 @@ def api_export_excel(
     overview = get_overview_data(filters)
     boxes = get_boxes_analysis(data_da, data_a, famiglia)
     stream = build_enterprise_excel(overview, boxes, filters, t)
-    filename = f"ALYANTE_MES_BI_{lang.upper()}_{data_da}_{data_a}.xlsx"
+    filename = f"ALYANTE_MES_BI_{lang.upper()}_{data_da or 'all'}_{data_a or 'all'}.xlsx"
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
