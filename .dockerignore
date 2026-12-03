@@ -1,0 +1,12 @@
+**
+!requirements.txt
+!app/
+!app/**
+!locales/
+!locales/**
+!static/
+!static/**
+!templates/
+!templates/**
+**/__pycache__
+**/*.pyc

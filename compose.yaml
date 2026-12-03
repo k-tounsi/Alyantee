@@ -1,0 +1,23 @@
+name: alyante-mes-bi
+
+services:
+  web:
+    build: .
+    image: alyante-mes-bi:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${ALYANTE_BIND_ADDRESS:-0.0.0.0}:${ALYANTE_PORT:-8084}:8080"
+    volumes:
+      - type: bind
+        source: "${ALYANTE_CONFIG_PATH:-./config.json}"
+        target: /app/config.json
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

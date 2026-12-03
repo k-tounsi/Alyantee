@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ALYANTE MES INTELLIGENCE 2.0</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
+    <link href="/static/app.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-slate-900 px-3 shadow-sm sticky-top">
+    <div class="d-flex align-items-center gap-2">
+        <i class="fas fa-microchip text-info fa-lg"></i>
+        <span class="navbar-brand fw-bold mb-0">ALYANTE <span class="text-info" data-i18n="nav.brand_sub">MES INTELLIGENCE</span> 2.0</span>
+        <span class="badge bg-success ms-2" id="dbBadge">SERVER-SQL / SAGE</span>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <div class="input-group input-group-sm" style="width: 145px;">
+            <span class="input-group-text bg-dark text-info border-secondary"><i class="fas fa-globe"></i></span>
+            <select id="langSelector" class="form-select form-select-sm bg-dark text-white border-secondary fw-bold">
+                <option value="fr">Français (FR)</option>
+                <option value="it">Italiano (IT)</option>
+                <option value="en">English (EN)</option>
+            </select>
+        </div>
+        <button id="btnRefresh" class="btn btn-sm btn-outline-warning"><i class="fas fa-sync-alt me-1"></i><span data-i18n="nav.btn_refresh">Actualiser</span></button>
+        <button id="btnExportExcel" class="btn btn-sm btn-success fw-bold"><i class="fas fa-file-excel me-1"></i><span data-i18n="nav.btn_export_excel">Export Excel (.xlsx)</span></button>
+    </div>
+</nav>
+
+<div class="container-fluid py-3">
+    <div class="card shadow-sm border-0 mb-3">
+        <div class="card-body py-2">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.date_from">Data Da</label>
+                    <input type="date" id="fDataDa" class="form-control form-control-sm">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.date_to">Data A</label>
+                    <input type="date" id="fDataA" class="form-control form-control-sm">
+                </div>
+                <div class="col-md-1">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.shift">Turno</label>
+                    <select id="fTurno" class="form-select form-select-sm">
+                        <option value="" data-i18n="filters.all">Tutti</option>
+                        <option value="A" data-i18n="filters.shift_a">A (06-14)</option>
+                        <option value="B" data-i18n="filters.shift_b">B (14-22)</option>
+                        <option value="C" data-i18n="filters.shift_c">C (22-06)</option>
+                    </select>
+                </div>
+                <div class="col-md-1">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.family">Famiglia</label>
+                    <select id="fFamiglia" class="form-select form-select-sm"><option value="" data-i18n="filters.all_f">Tutte</option></select>
+                </div>
+                <div class="col-md-1">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.department">Reparto</label>
+                    <select id="fReparto" class="form-select form-select-sm"><option value="" data-i18n="filters.all">Tutti</option></select>
+                </div>
+                <div class="col-md-1">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.station">Postazione</label>
+                    <select id="fPostazione" class="form-select form-select-sm"><option value="" data-i18n="filters.all_f">Tutte</option></select>
+                </div>
+                <div class="col-md-1">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.phase">Fase</label>
+                    <select id="fFase" class="form-select form-select-sm"><option value="" data-i18n="filters.all_f">Tutte</option></select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-0" data-i18n="filters.search_label">Ordine / Barcode / Lotto</label>
+                    <input type="text" id="fSearch" class="form-control form-control-sm" data-i18n-placeholder="filters.search_placeholder" placeholder="Cerca...">
+                </div>
+                <div class="col-md-1">
+                    <button id="btnApply" class="btn btn-primary btn-sm w-100 fw-bold"><i class="fas fa-filter me-1"></i><span data-i18n="filters.btn_filter">Filtra</span></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <ul class="nav nav-pills mb-3 bg-white p-2 rounded shadow-sm" id="mainTabs">
+        <li class="nav-item"><button class="nav-link active fw-bold" data-bs-toggle="pill" data-bs-target="#tabOverview"><i class="fas fa-chart-pie me-1"></i><span data-i18n="tabs.overview">Dashboard & Postazioni</span></button></li>
+        <li class="nav-item"><button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tabBoxes"><i class="fas fa-box-open me-1"></i><span data-i18n="tabs.boxes">Analisi Box & Lotti (Doppi Barcode)</span></button></li>
+        <li class="nav-item"><button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tabOperators"><i class="fas fa-users me-1"></i><span data-i18n="tabs.operators">Operatori & Fasi</span></button></li>
+        <li class="nav-item"><button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tabLeadTime"><i class="fas fa-stopwatch me-1"></i><span data-i18n="tabs.lead_time">Lead Time & Fase 99</span></button></li>
+    </ul>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="tabOverview">
+            <div class="row g-2 mb-3" id="kpiContainer"></div>
+            <div class="row g-3 mb-3">
+                <div class="col-lg-8">
+                    <div class="card border-0 shadow-sm h-100">
+                        <div class="card-header bg-white fw-bold" data-i18n="overview.daily_chart_title">Produzione Giornaliera Fodere (Buone vs Scarto)</div>
+                        <div class="card-body"><div id="chartDaily" style="height: 290px;"></div></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="card border-0 shadow-sm h-100">
+                        <div class="card-header bg-white fw-bold" data-i18n="overview.shifts_chart_title">Ripartizione Turni A / B / C</div>
+                        <div class="card-body"><div id="chartShifts" style="height: 290px;"></div></div>
+                    </div>
+                </div>
+            </div>
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white fw-bold" data-i18n="overview.stations_table_title">Analisi Rendimento per Postazione di Lavoro (CDAV08)</div>
+                <div class="card-body table-responsive">
+                    <table class="table table-sm table-hover align-middle" id="tblPostazioni">
+                        <thead class="table-dark">
+                            <tr>
+                                <th data-i18n="overview.col_station">Postazione</th>
+                                <th data-i18n="overview.col_department">Reparto</th>
+                                <th data-i18n="overview.col_good">Fodere Buone</th>
+                                <th data-i18n="overview.col_scrap">Scarti</th>
+                                <th data-i18n="overview.col_boxes">Box Lavorati</th>
+                                <th data-i18n="overview.col_operators">Operatori Attivi</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="tabBoxes">
+            <div class="row g-2 mb-3" id="boxKpiContainer"></div>
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span class="fw-bold"><i class="fas fa-boxes text-primary me-2"></i><span data-i18n="boxes.table_title">Stato Box / Lotti Contenitori</span></span>
+                    <select id="fStatoBox" class="form-select form-select-sm w-auto">
+                        <option value="" data-i18n="boxes.filter_all_states">Tutti gli Stati Box</option>
+                        <option value="IN_LAVORAZIONE" data-i18n="boxes.state_in_progress">In Lavorazione (CDAV42)</option>
+                        <option value="COMPLETATO_REGOLARE" data-i18n="boxes.state_completed">Completato Regolare (Tipo 9)</option>
+                        <option value="ETICHETTA_MANUALE_INCOMPLETO" data-i18n="boxes.state_manual_incomplete">Anomalia: Etichetta Manuale Incompleto (Tipo 11)</option>
+                        <option value="SOSPESO" data-i18n="boxes.state_suspended">Sospeso</option>
+                    </select>
+                </div>
+                <div class="card-body table-responsive">
+                    <table class="table table-sm table-hover align-middle" id="tblBoxes">
+                        <thead class="table-dark">
+                            <tr>
+                                <th data-i18n="boxes.col_lot">Lotto Ufficiale</th>
+                                <th data-i18n="boxes.col_order">Ordine</th>
+                                <th data-i18n="boxes.col_family">Famiglia</th>
+                                <th data-i18n="boxes.col_item">Articolo</th>
+                                <th data-i18n="boxes.col_station">Postazione</th>
+                                <th data-i18n="boxes.col_target">Target Box</th>
+                                <th data-i18n="boxes.col_good">Fodere Buone</th>
+                                <th data-i18n="boxes.col_dual">Doppi Barcode</th>
+                                <th data-i18n="boxes.col_state">Stato Box</th>
+                                <th data-i18n="boxes.col_actions">Azioni</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="tabOperators">
+            <div class="row g-3">
+                <div class="col-lg-7">
+                    <div class="card border-0 shadow-sm">
+                        <div class="card-header bg-white fw-bold" data-i18n="operators.table_title">Classifica Operatori (CDAV03)</div>
+                        <div class="card-body table-responsive">
+                            <table class="table table-sm table-striped" id="tblOperatori">
+                                <thead class="table-dark">
+                                    <tr>
+                                        <th data-i18n="operators.col_operator">Operatore</th>
+                                        <th data-i18n="operators.col_good">Fodere Buone</th>
+                                        <th data-i18n="operators.col_scrap">Scarti</th>
+                                        <th data-i18n="operators.col_boxes">Box Gestiti</th>
+                                        <th data-i18n="operators.col_efficiency">Efficienza %</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-5">
+                    <div class="card border-0 shadow-sm">
+                        <div class="card-header bg-white fw-bold" data-i18n="operators.phases_chart_title">Volumi per Fase di Lavoro (PD12)</div>
+                        <div class="card-body"><div id="chartFasi" style="height: 320px;"></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="tabLeadTime">
+            <div class="row g-2 mb-3" id="ltKpiContainer"></div>
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white fw-bold" data-i18n="lead_time.table_title">Attraversamento Barcode: 1ª Fase &rarr; Fase 99 (Delibera)</div>
+                <div class="card-body table-responsive">
+                    <table class="table table-sm table-striped" id="tblLeadTime">
+                        <thead class="table-dark">
+                            <tr>
+                                <th data-i18n="lead_time.col_barcode">Barcode Fodera</th>
+                                <th data-i18n="lead_time.col_order">Ordine</th>
+                                <th data-i18n="lead_time.col_family">Famiglia</th>
+                                <th data-i18n="lead_time.col_first_phase">Ingresso 1ª Fase</th>
+                                <th data-i18n="lead_time.col_phase_99">Ingresso Fase 99</th>
+                                <th data-i18n="lead_time.col_minutes">Minuti</th>
+                                <th data-i18n="lead_time.col_hours">Ore</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modalBoxDetail" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-slate-900 text-white">
+                <h5 class="modal-title"><i class="fas fa-barcode me-2 text-info"></i><span data-i18n="boxes.modal_title">Contenuto Box / Lotto:</span> <span id="modalBoxTitle"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body table-responsive">
+                <table class="table table-sm table-bordered align-middle" id="tblBoxItems">
+                    <thead class="table-secondary">
+                        <tr>
+                            <th data-i18n="boxes.modal_col_datetime">Data/Ora</th>
+                            <th data-i18n="boxes.modal_col_shift">Turno</th>
+                            <th data-i18n="boxes.modal_col_station">Postazione</th>
+                            <th data-i18n="boxes.modal_col_operator">Operatore</th>
+                            <th data-i18n="boxes.modal_col_phase">Fase</th>
+                            <th data-i18n="boxes.modal_col_barcode1">1° Barcode (Fodera)</th>
+                            <th data-i18n="boxes.modal_col_barcode2">2° Barcode (Airbag / QrCode)</th>
+                            <th data-i18n="boxes.modal_col_extra_type">Tipo Extra</th>
+                            <th data-i18n="boxes.modal_col_outcome">Esito</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

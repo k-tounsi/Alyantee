@@ -1,0 +1,3 @@
+.bg-slate-900 { background-color: #0f172a !important; }
+.kpi-card { border-left: 4px solid #0284c7; transition: transform .15s; }
+.kpi-card:hover { transform: translateY(-2px); }

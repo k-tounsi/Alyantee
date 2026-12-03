@@ -1,0 +1,15 @@
+{
+    "app_name": "ALYANTE MES INTELLIGENCE 2.0",
+    "default_lang": "fr",
+    "host": "0.0.0.0",
+    "port": 8080,
+    "db": {
+        "server": "SERVER-SQL",
+        "database": "SAGE",
+        "username": "sa",
+        "password": "Adm_LsmTun_01",
+        "configuration_code": 1,
+        "ditta": 1
+    },
+    "cache_ttl_seconds": 180
+}
