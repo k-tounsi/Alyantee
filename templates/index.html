@@ -31,17 +31,23 @@
 </nav>
 
 <div class="container-fluid py-3">
+    <div class="card shadow-sm border-0 mb-3"><div class="card-body">
+                    <form id="declarationFilters" class="row g-2 align-items-end mb-3">
+                        <label class="col-sm-4 col-lg-2 form-label mb-0"><span data-i18n="filters.date_from">From</span><input class="form-control form-control-sm" type="date" name="start"></label>
+                        <label class="col-sm-4 col-lg-2 form-label mb-0"><span data-i18n="filters.date_to">To</span><input class="form-control form-control-sm" type="date" name="end"></label>
+                        <label class="col-sm-4 col-lg-2 form-label mb-0"><span data-i18n="declarations.order">Order</span><input class="form-control form-control-sm" name="order" maxlength="100"></label>
+                        <label class="col-sm-4 col-lg-2 form-label mb-0"><span data-i18n="declarations.barcode">Barcode</span><input class="form-control form-control-sm" name="barcode" maxlength="100"></label>
+                        <label class="col-sm-4 col-lg-2 form-label mb-0"><span data-i18n="filters.department">Department</span><input class="form-control form-control-sm" name="department" maxlength="100"></label>
+                        <label class="col-sm-4 col-lg-2 form-label mb-0"><span data-i18n="filters.phase">Phase</span><input class="form-control form-control-sm" name="phase" maxlength="100"></label>
+                        <div class="col-12">
+                            <button type="submit" class="btn btn-sm btn-primary" data-i18n="filters.btn_filter">Apply filters</button>
+                            <button type="reset" class="btn btn-sm btn-outline-secondary" data-i18n="declarations.clear_filters">Clear filters</button>
+                        </div>
+                    </form>
+    </div></div>
     <div id="analyticsFilters" class="card shadow-sm border-0 mb-3" hidden>
         <div class="card-body py-2">
             <div class="row g-2 align-items-end">
-                <div class="col-md-2">
-                    <label class="form-label small fw-bold mb-0" data-i18n="filters.date_from">Data Da</label>
-                    <input type="date" id="fDataDa" class="form-control form-control-sm">
-                </div>
-                <div class="col-md-2">
-                    <label class="form-label small fw-bold mb-0" data-i18n="filters.date_to">Data A</label>
-                    <input type="date" id="fDataA" class="form-control form-control-sm">
-                </div>
                 <div class="col-md-1">
                     <label class="form-label small fw-bold mb-0" data-i18n="filters.shift">Turno</label>
                     <select id="fTurno" class="form-select form-select-sm">
@@ -56,20 +62,8 @@
                     <select id="fFamiglia" class="form-select form-select-sm"><option value="" data-i18n="filters.all_f">Tutte</option></select>
                 </div>
                 <div class="col-md-1">
-                    <label class="form-label small fw-bold mb-0" data-i18n="filters.department">Reparto</label>
-                    <select id="fReparto" class="form-select form-select-sm"><option value="" data-i18n="filters.all">Tutti</option></select>
-                </div>
-                <div class="col-md-1">
                     <label class="form-label small fw-bold mb-0" data-i18n="filters.station">Postazione</label>
                     <select id="fPostazione" class="form-select form-select-sm"><option value="" data-i18n="filters.all_f">Tutte</option></select>
-                </div>
-                <div class="col-md-1">
-                    <label class="form-label small fw-bold mb-0" data-i18n="filters.phase">Fase</label>
-                    <select id="fFase" class="form-select form-select-sm"><option value="" data-i18n="filters.all_f">Tutte</option></select>
-                </div>
-                <div class="col-md-2">
-                    <label class="form-label small fw-bold mb-0" data-i18n="filters.search_label">Ordine / Barcode / Lotto</label>
-                    <input type="text" id="fSearch" class="form-control form-control-sm" data-i18n-placeholder="filters.search_placeholder" placeholder="Cerca...">
                 </div>
                 <div class="col-md-1">
                     <button id="btnApply" class="btn btn-primary btn-sm w-100 fw-bold"><i class="fas fa-filter me-1"></i><span data-i18n="filters.btn_filter">Filtra</span></button>
@@ -92,6 +86,7 @@
         <div class="tab-pane fade show active" id="tabDeclarations">
             <div class="card border-0 shadow-sm">
                 <div class="card-body table-responsive">
+
                     <p id="declarationStatus" role="status" class="small text-muted"></p>
                     <table class="table table-sm table-hover align-middle" id="tblDeclarations">
                         <thead class="table-dark">

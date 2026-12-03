@@ -34,20 +34,20 @@ async function setLanguage(lang) {
     if (LAST_LT) renderLeadTime(LAST_LT);
 }
 
+let sharedFilters = new URLSearchParams();
+
 function getFilterQuery() {
-    const params = new URLSearchParams({
-        lang: CURRENT_LANG,
-        data_da: document.getElementById("fDataDa").value,
-        data_a: document.getElementById("fDataA").value,
-        turno: document.getElementById("fTurno").value,
-        famiglia: document.getElementById("fFamiglia").value,
-        reparto: document.getElementById("fReparto").value,
-        postazione: document.getElementById("fPostazione").value,
-        fase: document.getElementById("fFase").value,
-        ordine: document.getElementById("fSearch").value,
-        barcode: document.getElementById("fSearch").value
-    });
-    return params.toString();
+    const params = new URLSearchParams(sharedFilters);
+    const barcode = params.get("barcode");
+    if (barcode) {
+        params.delete("barcode");
+        params.set("exact_barcode", barcode);
+    }
+    params.set("lang", CURRENT_LANG);
+    params.set("turno", document.getElementById("fTurno").value);
+    params.set("famiglia", document.getElementById("fFamiglia").value);
+    params.set("postazione", document.getElementById("fPostazione").value);
+    return params;
 }
 
 let activeAnalyticsRequest;
@@ -55,8 +55,8 @@ const loadedAnalytics = new Map();
 
 function dateQuery() {
     return new URLSearchParams({
-        data_da: document.getElementById("fDataDa").value,
-        data_a: document.getElementById("fDataA").value,
+        data_da: sharedFilters.get("start") ?? "",
+        data_a: sharedFilters.get("end") ?? "",
     });
 }
 
@@ -81,9 +81,7 @@ async function initFilters() {
             select.value = selected;
         };
         fill("fFamiglia", opts.famiglie);
-        fill("fReparto", opts.reparti);
         fill("fPostazione", opts.postazioni);
-        fill("fFase", opts.fasi);
         status.textContent = "";
     } catch (error) {
         if (!controller.signal.aborted) status.textContent = tr("filters.load_error", "Filter options are unavailable. Apply the date range to retry.");
@@ -94,7 +92,7 @@ async function loadActiveAnalytics(force = false) {
     const tab = document.querySelector("#mainTabs .nav-link.active")?.dataset.bsTarget;
     if (tab === "#tabDeclarations") return;
 
-    const query = new URLSearchParams(getFilterQuery());
+    const query = getFilterQuery();
     let endpoint = "overview";
     if (tab === "#tabBoxes") {
         endpoint = "boxes";
@@ -298,11 +296,13 @@ function renderLeadTime(data) {
 
 let declarationPages = [null];
 let nextDeclarationPage = null;
-let declarationsLoading = false;
+let declarationQuery = new URLSearchParams();
+let declarationRequest;
 
-async function loadDeclarations(pages = declarationPages) {
-    if (declarationsLoading) return;
-    declarationsLoading = true;
+async function loadDeclarations(pages = declarationPages, filters = declarationQuery) {
+    declarationRequest?.abort();
+    const request = new AbortController();
+    declarationRequest = request;
     const status = document.getElementById("declarationStatus");
     const previous = document.getElementById("declarationPrevious");
     const next = document.getElementById("declarationNext");
@@ -310,8 +310,9 @@ async function loadDeclarations(pages = declarationPages) {
     status.textContent = tr("declarations.loading", "Loading declarations...");
     try {
         const before = pages[pages.length - 1];
-        const query = before === null ? "" : "?" + new URLSearchParams({ before });
-        const response = await fetch("/api/declarations" + query);
+        const query = new URLSearchParams(filters);
+        if (before !== null) query.set("before", before);
+        const response = await fetch("/api/declarations?" + query, { signal: request.signal });
         if (!response.ok) throw new Error(response.status);
         const data = await response.json();
         const fields = ["id", "declared_at", "production_order", "department", "phase", "barcode", "good", "scrap"];
@@ -324,21 +325,22 @@ async function loadDeclarations(pages = declarationPages) {
         });
         document.querySelector("#tblDeclarations tbody").replaceChildren(...rows);
         declarationPages = pages;
+        declarationQuery = filters;
         nextDeclarationPage = data.next;
         status.textContent = rows.length
             ? `${tr("declarations.page", "Page")} ${pages.length}`
             : tr("declarations.empty", "No declarations found.");
     } catch (error) {
+        if (request.signal.aborted) return;
         status.textContent = tr("declarations.error", "Could not load production declarations.");
     } finally {
-        declarationsLoading = false;
+        if (request.signal.aborted) return;
         previous.disabled = declarationPages.length === 1;
         next.disabled = nextDeclarationPage === null;
     }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-    loadDeclarations();
     const cfg = await fetch("/api/config/public").then(r => r.json());
     document.getElementById("dbBadge").textContent = `${cfg.server} / ${cfg.database}`;
 
@@ -351,6 +353,29 @@ document.addEventListener("DOMContentLoaded", async () => {
         await setLanguage(e.target.value);
     });
 
+    const declarationForm = document.getElementById("declarationFilters");
+    declarationForm.addEventListener("submit", event => {
+        event.preventDefault();
+        const fields = new FormData(declarationForm);
+        const start = declarationForm.elements.start;
+        const end = declarationForm.elements.end;
+        if (start.value && end.value && start.value > end.value) {
+            end.setCustomValidity(tr("declarations.date_error", "The end date must be on or after the start date."));
+            end.reportValidity();
+            end.setCustomValidity("");
+            return;
+        }
+        const filters = new URLSearchParams();
+        for (const [name, value] of fields) {
+            if (value.trim()) filters.set(name, value.trim());
+        }
+        applySharedFilters(filters);
+    });
+    declarationForm.addEventListener("reset", event => {
+        event.preventDefault();
+        for (const input of declarationForm.querySelectorAll("input")) input.value = "";
+        applySharedFilters(new URLSearchParams());
+    });
     document.getElementById("declarationPrevious").addEventListener("click", () => {
         loadDeclarations(declarationPages.slice(0, -1));
     });
@@ -362,8 +387,22 @@ document.addEventListener("DOMContentLoaded", async () => {
         today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"),
         String(today.getDate()).padStart(2, "0"),
     ].join("-");
-    document.getElementById("fDataDa").value = date;
-    document.getElementById("fDataA").value = date;
+    declarationForm.elements.start.defaultValue = date;
+    declarationForm.elements.end.defaultValue = date;
+    declarationForm.elements.start.value = date;
+    declarationForm.elements.end.value = date;
+    sharedFilters = new URLSearchParams({ start: date, end: date });
+    loadDeclarations([null], sharedFilters);
+
+    function applySharedFilters(filters) {
+        sharedFilters = filters;
+        if (document.querySelector("#tabDeclarations.active")) {
+            loadDeclarations([null], sharedFilters);
+        } else {
+            refreshFilterOptions();
+            loadActiveAnalytics();
+        }
+    }
     let filterDates;
     function refreshFilterOptions() {
         const dates = dateQuery().toString();
@@ -377,6 +416,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         document.getElementById("analyticsFilters").hidden = declarationsSelected;
         if (declarationsSelected) {
             activeAnalyticsRequest?.abort();
+            if (declarationQuery.toString() !== sharedFilters.toString()) loadDeclarations([null], sharedFilters);
             return;
         }
         refreshFilterOptions();
@@ -389,7 +429,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("fStatoBox").addEventListener("change", () => loadActiveAnalytics());
     document.getElementById("btnRefresh").addEventListener("click", async () => {
         if (document.querySelector("#tabDeclarations.active")) {
-            await loadDeclarations([null]);
+            await loadDeclarations([null], sharedFilters);
             return;
         }
         await fetch("/api/cache/flush", { method: "POST" });

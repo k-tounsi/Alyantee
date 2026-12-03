@@ -1,6 +1,6 @@
 from app.database import query_all
 
-def build_filters(data_da: str, data_a: str, turno: str = "", famiglia: str = "", reparto: str = "", postazione: str = "", fase: str = "", ordine: str = "", barcode: str = ""):
+def build_filters(data_da: str, data_a: str, turno: str = "", famiglia: str = "", reparto: str = "", postazione: str = "", fase: str = "", ordine: str = "", barcode: str = "", *, order: str = "", exact_barcode: str = "", department: str = "", phase: str = ""):
     conds = ["1=1"]
     params = []
     if data_da:
@@ -30,6 +30,15 @@ def build_filters(data_da: str, data_a: str, turno: str = "", famiglia: str = ""
     if barcode:
         conds.append("(BARCODE LIKE ? OR CODICE_LOTTO LIKE ?)")
         params.extend([f"%{barcode}%", f"%{barcode}%"])
+    for value, column in (
+        (order, "CAST(CDAV30_NUMREG_CO99 AS VARCHAR(100))"),
+        (exact_barcode, "BARCODE"),
+        (department, "CAST(REPARTO AS VARCHAR(100))"),
+        (phase, "CAST(FASE AS VARCHAR(100))"),
+    ):
+        if value:
+            conds.append(f"{column} = ?")
+            params.append(value)
     return " AND ".join(conds), params
 
 def get_filter_options(data_da: str = "", data_a: str = ""):
@@ -78,6 +87,10 @@ def get_overview_data(filters: dict):
     """, params)
 
     result = {key: [] for key in ("daily", "shifts", "postazioni", "fasi", "operatori")}
+    result["kpis"] = dict.fromkeys((
+        "ordini_aperti", "ordini_chiusi", "fodere_buone", "fodere_scarto",
+        "doppi_barcode_letti", "efficienza_pct", "box_attivi_periodo", "postazioni_attive",
+    ), 0)
     for row in rows:
         good, scrap = row["fodere_buone"], row["fodere_scarto"]
         match row["kind"]:
@@ -110,7 +123,7 @@ def get_overview_data(filters: dict):
 
 
 
-def get_boxes_analysis(data_da: str, data_a: str, famiglia: str = "", stato_box: str = ""):
+def get_boxes_analysis(data_da: str, data_a: str, famiglia: str = "", stato_box: str = "", *, declaration_filters: dict | None = None):
     conds = ["1=1"]
     params = []
     if data_da:
@@ -125,6 +138,36 @@ def get_boxes_analysis(data_da: str, data_a: str, famiglia: str = "", stato_box:
     if stato_box:
         conds.append("STATO_BOX_CALCOLATO = ?")
         params.append(stato_box)
+
+    if declaration_filters:
+        event_where, event_params = build_filters(**declaration_filters)
+        matching_lots = None
+        if declaration_filters.get("exact_barcode") or declaration_filters.get("order"):
+            matching_lots = query_all(f"""
+                SELECT DISTINCT TOP (201) CAST(GUID_LOTTO AS VARCHAR(50)) AS guid
+                FROM VW_DECLARATION_PRODUCTION
+                WHERE GUID_LOTTO IS NOT NULL AND {event_where}
+            """, event_params)
+
+        if matching_lots is not None and len(matching_lots) <= 200:
+            if matching_lots:
+                placeholders = ", ".join("?" for _ in matching_lots)
+                conds.append(f"box.GUID_LOTTO IN ({placeholders})")
+                params.extend(lot["guid"] for lot in matching_lots)
+            else:
+                conds.append("1=0")
+        else:
+            conds.append(f"""
+                EXISTS (
+                    SELECT 1 FROM VW_DECLARATION_PRODUCTION AS event
+                    WHERE CAST(event.GUID_LOTTO AS VARCHAR(50)) = box.GUID_LOTTO AND {event_where}
+                )
+            """)
+            params.extend(event_params)
+
+        if start := declaration_filters.get("data_da"):
+            conds.append("DATA_ULTIMO_EVENTO >= CONVERT(date, ?)")
+            params.append(start)
 
     where = " AND ".join(conds)
     boxes = query_all(f"""
@@ -143,7 +186,7 @@ def get_boxes_analysis(data_da: str, data_a: str, famiglia: str = "", stato_box:
             FODERE_SCARTO AS fodere_scarto,
             DOPPI_BARCODE_ABBINATI AS doppi_barcode,
             STATO_BOX_CALCOLATO AS stato_box
-        FROM VW_MES_BOX_LOTTI_ANALYSIS
+        FROM VW_MES_BOX_LOTTI_ANALYSIS AS box
         WHERE {where}
         ORDER BY DATA_ULTIMO_EVENTO DESC
     """, params)
@@ -215,8 +258,13 @@ def get_box_drilldown(guid_lotto: str):
             })
     return items
 
-def get_lead_time_phase99(data_da: str, data_a: str, famiglia: str = ""):
-    where, params = build_filters(data_da, data_a, famiglia=famiglia)
+def get_lead_time_phase99(data_da: str, data_a: str, famiglia: str = "", **filters):
+    phase = filters.pop("phase", "")
+    where, params = build_filters(data_da, data_a, famiglia=famiglia, **filters)
+    phase_selection = ""
+    if phase:
+        phase_selection = "HAVING MAX(CASE WHEN CAST(FASE AS VARCHAR(100)) = ? THEN 1 ELSE 0 END) = 1"
+        params.append(phase)
 
     rows = query_all(f"""
         WITH Bounds AS (
@@ -229,6 +277,7 @@ def get_lead_time_phase99(data_da: str, data_a: str, famiglia: str = ""):
             FROM VW_DECLARATION_PRODUCTION
             WHERE {where} AND BARCODE IS NOT NULL AND BARCODE <> '' AND TIPO_BARCODE = 1
             GROUP BY BARCODE
+            {phase_selection}
         )
         SELECT TOP 300
             BARCODE AS barcode,

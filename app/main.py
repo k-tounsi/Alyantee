@@ -1,5 +1,6 @@
+from datetime import date, timedelta
 from pathlib import Path
-from fastapi import FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from app.database import CONFIG, flush_cache, query_all
@@ -39,9 +40,42 @@ def api_filters(data_da: str = "", data_a: str = ""):
     return get_filter_options(data_da, data_a)
 
 @app.get("/api/declarations")
-def api_declarations(before: int | None = Query(default=None, ge=0)):
-    boundary = "AND D.CDAV30_ID < ?" if before is not None else ""
-    params = [before] if before is not None else []
+def api_declarations(
+    before: int | None = Query(default=None, ge=0),
+    start: date | None = None,
+    end: date | None = None,
+    order: str = Query(default="", max_length=100),
+    barcode: str = Query(default="", max_length=100),
+    department: str = Query(default="", max_length=100),
+    phase: str = Query(default="", max_length=100),
+):
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
+
+    conditions = []
+    params = []
+    if before is not None:
+        conditions.append("D.CDAV30_ID < ?")
+        params.append(before)
+    if start:
+        conditions.append("D.CDAV30_DATA >= ?")
+        params.append(start)
+    if end and end < date.max:
+        conditions.append("D.CDAV30_DATA < ?")
+        params.append(end + timedelta(days=1))
+
+    for value, column in (
+        (order, "CAST(D.CDAV30_NUMREG_CO99 AS VARCHAR(100))"),
+        (barcode, "D.CDAV30_BARCODE"),
+        (department, "CAST(D.CDAV30_REPARTO_PD07 AS VARCHAR(100))"),
+        (phase, "CAST(D.CDAV30_FASE_PD12 AS VARCHAR(100))"),
+    ):
+        if value.strip():
+            conditions.append(f"{column} = ?")
+            params.append(value.strip())
+
+    filters = "".join(f" AND {condition}" for condition in conditions)
+
     rows = query_all(f"""
         SELECT TOP (101)
             D.CDAV30_ID AS id,
@@ -57,7 +91,7 @@ def api_declarations(before: int | None = Query(default=None, ge=0)):
             SELECT 1 FROM dbo.CDAV01_CONFIG C
             WHERE C.CDAV01_CODICE = 1 AND C.CDAV01_DITTA_CG18 = D.CDAV30_DITTA_CG18
         )
-        {boundary}
+        {filters}
         ORDER BY D.CDAV30_ID DESC
     """, params, cache_ttl=0)
     page = rows[:100]
@@ -65,6 +99,28 @@ def api_declarations(before: int | None = Query(default=None, ge=0)):
         "rows": [{**row, "id": str(int(row["id"]))} for row in page],
         "next": str(int(page[-1]["id"])) if len(rows) > 100 else None,
     }
+
+
+def common_filters(
+    start: date | None = None,
+    end: date | None = None,
+    order: str = Query(default="", max_length=100),
+    exact_barcode: str = Query(default="", max_length=100),
+    department: str = Query(default="", max_length=100),
+    phase: str = Query(default="", max_length=100),
+):
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
+
+    filters = {
+        "data_da": start.isoformat() if start else "",
+        "data_a": end.isoformat() if end and end < date.max else "",
+        "order": order.strip(),
+        "exact_barcode": exact_barcode.strip(),
+        "department": department.strip(),
+        "phase": phase.strip(),
+    }
+    return filters if any(filters.values()) else {}
 
 
 @app.get("/api/overview")
@@ -78,12 +134,14 @@ def api_overview(
     fase: str = "",
     ordine: str = "",
     barcode: str = "",
+    common: dict = Depends(common_filters),
 ):
     filters = {
         "data_da": data_da, "data_a": data_a, "turno": turno,
         "famiglia": famiglia, "reparto": reparto, "postazione": postazione,
         "fase": fase, "ordine": ordine, "barcode": barcode
     }
+    filters.update(common)
     return get_overview_data(filters)
 
 @app.get("/api/boxes")
@@ -92,8 +150,9 @@ def api_boxes(
     data_a: str = "",
     famiglia: str = "",
     stato_box: str = "",
+    common: dict = Depends(common_filters),
 ):
-    return get_boxes_analysis(data_da, data_a, famiglia, stato_box)
+    return get_boxes_analysis(data_da, data_a, famiglia, stato_box, declaration_filters=common)
 
 @app.get("/api/boxes/{guid_lotto}")
 def api_box_detail(guid_lotto: str):
@@ -104,8 +163,10 @@ def api_lead_time(
     data_da: str = "",
     data_a: str = "",
     famiglia: str = "",
+    common: dict = Depends(common_filters),
 ):
-    return get_lead_time_phase99(data_da, data_a, famiglia)
+    filters = {"data_da": data_da, "data_a": data_a, **common}
+    return get_lead_time_phase99(famiglia=famiglia, **filters)
 
 @app.post("/api/cache/flush")
 def api_flush():
@@ -124,6 +185,7 @@ def api_export_excel(
     fase: str = "",
     ordine: str = "",
     barcode: str = "",
+    common: dict = Depends(common_filters),
 ):
     t = get_locale(lang)
     filters = {
@@ -131,10 +193,11 @@ def api_export_excel(
         "famiglia": famiglia, "reparto": reparto, "postazione": postazione,
         "fase": fase, "ordine": ordine, "barcode": barcode
     }
+    filters.update(common)
     overview = get_overview_data(filters)
-    boxes = get_boxes_analysis(data_da, data_a, famiglia)
+    boxes = get_boxes_analysis(data_da, data_a, famiglia, declaration_filters=common)
     stream = build_enterprise_excel(overview, boxes, filters, t)
-    filename = f"ALYANTE_MES_BI_{lang.upper()}_{data_da or 'all'}_{data_a or 'all'}.xlsx"
+    filename = f"ALYANTE_MES_BI_{lang.upper()}_{filters['data_da'] or 'all'}_{filters['data_a'] or 'all'}.xlsx"
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
